@@ -73,6 +73,9 @@ jobs:
             exit 1
           fi
 
+      - name: CHANGELOG.md has this version
+        run: node .github/release-notes.mjs "${{ steps.resolve.outputs.version }}" > /dev/null
+
   test:
     needs: verify-branch
     name: test (${{ matrix.os }})
@@ -247,10 +250,16 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
+
+      # The release's text: its CHANGELOG.md section and how to install it.
+      - name: Release notes
+        run: node .github/release-notes.mjs "${{ needs.verify-branch.outputs.version }}" > notes.md
 
       # Signed build provenance: anyone can check a downloaded binary was
       # built by this workflow from this repo with
@@ -264,8 +273,10 @@ jobs:
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: v${{ needs.verify-branch.outputs.version }}
+          name: vaqum ${{ needs.verify-branch.outputs.version }}
           files: dist/*
-          generate_release_notes: true
+          body_path: notes.md
+          make_latest: true
 
   npm-publish:
     needs: [verify-branch, plan, github-release]

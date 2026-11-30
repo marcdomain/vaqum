@@ -1,0 +1,90 @@
+# Changelog
+
+Each version ships vaqum's binaries on GitHub Releases (macOS, Linux, Windows and Android, signed with build provenance) and on npm (`@marcdomain/vaqum`).
+
+## 1.3.3 (2026-11-30)
+
+- **Security:** curve25519-dalek 5.1.0, fixing a scalar multiplication bug in its AVX-512 backend ([RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620)). It affects archives encrypted for people (`compress --to`) and app secrets on CPUs with AVX-512. Upgrading is recommended.
+- Each GitHub Release now carries its changelog section and how to install it.
+
+## 1.3.2 (2026-11-21)
+
+- Each password and passphrase prompt says how to supply it when no one is at the keyboard (key file, environment variable or pipe).
+- An empty secret value piped in is refused instead of being saved.
+
+## 1.3.1 (2026-11-21)
+
+- **App secrets:** `vaqum secrets` keeps an encrypted `.env` (`.env.vqm`) that's safe to commit. Names and members stay readable while values are encrypted, each member has their own access, and non-members can't read or alter it.
+- **`vaqum run -- <cmd>`** passes secrets to a command as environment variables, never on disk.
+  ```sh
+  vaqum run -- npm start
+  ```
+- `vaqum keygen` protects the key with a passphrase by default (Argon2id + ChaCha20-Poly1305). `vaqum passphrase` adds, changes or removes it. `pubkey` never needs it.
+- For CI: `VAQUM_IDENTITY` and `VAQUM_IDENTITY_PASSPHRASE`.
+
+## 1.3.0 (2026-11-21)
+
+- **Encrypt for people:** `vaqum keygen` and `pubkey`, then `compress --to` (X25519, following age's design).
+- **Signatures:** `--sign`, `sign`, `verify` and `decompress --from` (minisign).
+- **`vaqum list`** (alias `ls`) shows what's in an archive, with `--json`.
+- **`decompress --only`** extracts selected files, with wildcards like `'*.rs'` or `'docs/**/*.md'`.
+- `-` reads from stdin or writes to stdout for pipes.
+- **Browser viewer:** open `.vqm` archives in the browser, entirely on your device.
+- Leak check: `compress` warns about `.env` files, private keys and API tokens.
+- `list` and `decompress` flag risky contents, and extracted files keep the "downloaded from the internet" mark (macOS quarantine, Windows MOTW).
+- New archives use the `.vqm` extension; `.vaqum` archives still open.
+- Static Linux builds that run on any distro, and Windows ARM64.
+- Large files: compress writes in one pass (half the disk space), about 30% faster compress and 40% faster verify, and search and diff use constant memory.
+- Safer writes: outputs go through temp files moved into place, are fsynced first, and Ctrl-C cleans up. Archive names that escape the output folder are refused, and decompression stops when output exceeds the size the header declares.
+- Stronger Argon2id settings for new encrypted archives.
+- `dedupe --link` re-checks files byte for byte before linking. `shred` refuses symlinks and warns about SSD and copy-on-write limits.
+
+## 1.2.5 (2026-11-02)
+
+- npm installs the binary as a per-platform package (`@marcdomain/vaqum-<os>-<arch>`) instead of downloading it after install.
+
+## 1.2.4 (2026-10-18)
+
+- A features table in the README.
+
+## 1.2.3 (2026-08-29)
+
+- Progress for long operations.
+- Clearer handling of archives vaqum didn't make.
+
+## 1.2.2 (2026-08-27)
+
+- `vaqum info` shows details about an archive.
+
+## 1.2.1 (2026-08-27)
+
+- Compress several files and folders into one archive.
+
+## 1.2.0 (2026-08-25)
+
+- **Encryption:** password-protected archives.
+
+## 1.1.1 (2026-08-24)
+
+- Fixed running on Termux.
+- Updated `--help`.
+
+## 1.1.0 (2026-08-24)
+
+- Runs on Android (Termux).
+
+## 1.0.1 (2026-08-24)
+
+- README and package fixes.
+
+## 1.0.0 (2026-08-23)
+
+- Default zstd level 9 instead of 19: 5x faster and 12% smaller output.
+
+## 0.1.1 (2026-08-23)
+
+- Published on npm as `@marcdomain/vaqum`.
+
+## 0.1.0 (2026-08-23)
+
+- First release: compress, decompress, diff, search, find duplicates and shred.
