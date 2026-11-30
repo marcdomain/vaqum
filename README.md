@@ -39,6 +39,8 @@ irm https://raw.githubusercontent.com/marcdomain/vaqum/main/install.ps1 | iex   
 cargo install --path .                            # from source
 ```
 
+What's new in each version: [releases](https://github.com/marcdomain/vaqum/releases) and [CHANGELOG.md](https://github.com/marcdomain/vaqum/blob/main/CHANGELOG.md).
+
 ## Usage
 
 ```sh
