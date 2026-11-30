@@ -6,6 +6,7 @@ Each version ships vaqum's binaries on GitHub Releases (macOS, Linux, Windows an
 
 - **Security:** curve25519-dalek 5.1.0, fixing a scalar multiplication bug in its AVX-512 backend ([RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620)). It affects archives encrypted for people (`compress --to`) and app secrets on CPUs with AVX-512. Upgrading is recommended.
 - Each GitHub Release now carries its changelog section and how to install it.
+- Dependency updates: zip, zstd, clap, toml, globset, walkdir and anyhow.
 
 ## 1.3.2 (2026-11-21)
 
