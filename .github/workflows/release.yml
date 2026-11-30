@@ -148,8 +148,12 @@ jobs:
             IFS=',' read -ra SELECTED <<< "$PLATFORMS"
           fi
 
-          matrix_json="["
-          first=true
+          # Each matrix entry builds one or more targets ("targets", comma-separated).
+          # Both macOS targets share one runner: the Apple Silicon runner
+          # cross-compiles Intel, and macOS runners are scarce enough that a
+          # second one can sit in the queue until GitHub gives up on it.
+          entries=()
+          mac_targets=""
           for raw in "${SELECTED[@]}"; do
             t="$(echo "$raw" | xargs)"
             os="${ALL_TARGETS[$t]:-}"
@@ -157,13 +161,19 @@ jobs:
               echo "::error::unknown target '$t'. Valid targets: ${!ALL_TARGETS[*]}"
               exit 1
             fi
+            if [ "$os" = "macos-latest" ]; then
+              mac_targets="${mac_targets:+$mac_targets,}$t"
+              continue
+            fi
             use_cross="false"
             [ -n "${CROSS_TARGETS[$t]:-}" ] && use_cross="true"
-            [ "$first" = true ] || matrix_json+=","
-            matrix_json+="{\"target\":\"$t\",\"os\":\"$os\",\"use_cross\":$use_cross}"
-            first=false
+            entries+=("{\"name\":\"$t\",\"targets\":\"$t\",\"os\":\"$os\",\"use_cross\":$use_cross}")
           done
-          matrix_json+="]"
+          if [ -n "$mac_targets" ]; then
+            entries+=("{\"name\":\"macos\",\"targets\":\"$mac_targets\",\"os\":\"macos-latest\",\"use_cross\":false}")
+          fi
+          matrix_json="[$(IFS=,; echo "${entries[*]}")]"
+          echo "$matrix_json"
 
           echo "matrix=$matrix_json" >> "$GITHUB_OUTPUT"
           echo "do_github_release=$DO_GH" >> "$GITHUB_OUTPUT"
@@ -172,6 +182,7 @@ jobs:
 
   build:
     needs: [verify-branch, plan]
+    name: build (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
@@ -183,11 +194,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.name }}
 
       - name: Install cross
         if: matrix.use_cross
@@ -195,47 +206,54 @@ jobs:
         # releases with whatever lands on cross's main branch.
         run: cargo install cross --git https://github.com/cross-rs/cross --rev a9301e91f72bba3850460512685f6b16062015ff --locked
 
-      - name: Build release binary
-        run: |
-          if [ "${{ matrix.use_cross }}" = "true" ]; then
-            cross build --release --locked --target ${{ matrix.target }}
-          else
-            cargo build --release --locked --target ${{ matrix.target }}
-          fi
+      - name: Build release binaries
         shell: bash
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          set -euo pipefail
+          for target in ${TARGETS//,/ }; do
+            if [ "${{ matrix.use_cross }}" = "true" ]; then
+              cross build --release --locked --target "$target"
+            else
+              cargo build --release --locked --target "$target"
+            fi
+          done
 
       - name: Package release assets
         shell: bash
         env:
           VERSION: ${{ needs.verify-branch.outputs.version }}
+          TARGETS: ${{ matrix.targets }}
         run: |
           set -euo pipefail
           sha256() {
             if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi
           }
 
-          target="${{ matrix.target }}"
-          ext=""
-          case "$target" in *windows*) ext=".exe" ;; esac
-          bin="target/${target}/release/vaqum${ext}"
+          for target in ${TARGETS//,/ }; do
+            ext=""
+            case "$target" in *windows*) ext=".exe" ;; esac
+            bin="target/${target}/release/vaqum${ext}"
 
-          # Bare binary: what npm's postinstall fetches directly.
-          bare="vaqum-${VERSION}-${target}${ext}"
-          cp "$bin" "$bare"
-          chmod +x "$bare" || true
-          sha256 "$bare" > "${bare}.sha256"
+            # Bare binary: what npm's postinstall fetches directly.
+            bare="vaqum-${VERSION}-${target}${ext}"
+            cp "$bin" "$bare"
+            chmod +x "$bare" || true
+            sha256 "$bare" > "${bare}.sha256"
 
-          # Tarball: for Homebrew and install.sh.
-          stage="$(mktemp -d)/vaqum-${VERSION}-${target}"
-          mkdir -p "$stage"
-          cp "$bin" README.md LICENSE "$stage"/
-          archive="vaqum-${VERSION}-${target}.tar.gz"
-          tar -czf "$archive" -C "$stage" .
-          sha256 "$archive" > "${archive}.sha256"
+            # Tarball: for Homebrew and install.sh.
+            stage="$(mktemp -d)/vaqum-${VERSION}-${target}"
+            mkdir -p "$stage"
+            cp "$bin" README.md LICENSE "$stage"/
+            archive="vaqum-${VERSION}-${target}.tar.gz"
+            tar -czf "$archive" -C "$stage" .
+            sha256 "$archive" > "${archive}.sha256"
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vaqum-${{ matrix.target }}
+          name: vaqum-${{ matrix.name }}
           path: |
             vaqum-*
             !vaqum-*.tar.gz.tmp
