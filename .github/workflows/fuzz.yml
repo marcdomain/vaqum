@@ -3,7 +3,7 @@ name: Fuzz
 # Throws millions of malformed archives at vaqum's readers each week. A
 # crash or an extraction outside the output folder fails the run and
 # uploads the input that caused it. Run locally with
-#   cd fuzz && cargo +nightly fuzz run <archive|tar_extract|names>
+#   cd fuzz && cargo +nightly fuzz run <archive|tar_extract|names|secrets_file|text_scripts>
 
 on:
   schedule:
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [archive, tar_extract, names, secrets_file]
+        target: [archive, tar_extract, names, secrets_file, text_scripts]
     defaults:
       run:
         working-directory: fuzz

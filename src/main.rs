@@ -26,6 +26,8 @@ fn main() {
         // the plain success/failure one the other commands use.
         Command::Diff(args) => exit_on_match_result(commands::diff::run(args)),
         Command::Search(args) => exit_on_match_result(commands::search::run(args)),
+        Command::Replace(args) => exit_on_match_result(commands::replace::run(args)),
+        Command::Fields(args) => exit_on_result(commands::fields::run(args)),
         Command::Keygen(args) => exit_on_result(commands::keys::keygen(args)),
         Command::Pubkey(args) => exit_on_result(commands::keys::pubkey(args)),
         Command::Passphrase(args) => exit_on_result(commands::keys::passphrase(args)),
@@ -38,9 +40,19 @@ fn main() {
     }
 }
 
+/// Output cut short by the reader (`vaqum search x | head`) isn't an
+/// error worth reporting.
+fn is_broken_pipe(err: &anyhow::Error) -> bool {
+    err.chain().any(|e| {
+        e.downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe)
+    })
+}
+
 fn exit_on_result(result: anyhow::Result<()>) -> ! {
     match result {
         Ok(()) => std::process::exit(0),
+        Err(err) if is_broken_pipe(&err) => std::process::exit(0),
         Err(err) => {
             eprintln!("error: {err:#}");
             std::process::exit(1);
@@ -55,6 +67,7 @@ fn exit_on_match_result(result: anyhow::Result<bool>) -> ! {
     match result {
         Ok(true) => std::process::exit(0),
         Ok(false) => std::process::exit(1),
+        Err(err) if is_broken_pipe(&err) => std::process::exit(0),
         Err(err) => {
             eprintln!("error: {err:#}");
             std::process::exit(2);

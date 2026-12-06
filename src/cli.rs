@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand};
     name = "vaqum",
     bin_name = "vaqum",
     version,
-    about = "Losslessly compress, decompress, and securely shred files.",
+    about = "Compress, encrypt and share files; search, replace and pick columns in them (even inside archives); diff, dedupe and shred.",
     long_about = None,
 )]
 pub struct Cli {
@@ -33,9 +33,13 @@ pub enum Command {
     Diff(DiffArgs),
     /// Find and report duplicate files in a directory tree
     Dedupe(DedupeArgs),
-    /// Search a file, directory, or subtree for a file name or file content
-    /// match
+    /// Search names and text in files, folders and archives
     Search(SearchArgs),
+    /// Find and replace text, or add/delete lines, in files and folders
+    /// (shows a diff first; --write applies)
+    Replace(ReplaceArgs),
+    /// Pick columns, filter rows, and total up text and CSV data
+    Fields(FieldsArgs),
     /// Create your personal key (for archives sent to you, and for signing)
     Keygen(KeygenArgs),
     /// Print your public key, to share with people who send you archives
@@ -478,29 +482,123 @@ pub struct DedupeArgs {
     pub quiet: bool,
 }
 
+/// Where `search`, `replace` and `fields` read from, besides the paths.
+#[derive(clap::Args)]
+pub struct InputArgs {
+    /// Only read files matching this glob (repeatable): '*.rs',
+    /// 'src/**/*.md'
+    #[arg(short = 'g', long = "include", value_name = "GLOB")]
+    pub include: Vec<String>,
+
+    /// Skip files matching this glob, or folders with a trailing /
+    /// (repeatable): 'target/', '*.min.js'
+    #[arg(long, value_name = "GLOB")]
+    pub exclude: Vec<String>,
+
+    /// Also read inside archives (.vqm, zip, tar.gz) found in folders.
+    /// An archive you name directly is always read inside
+    #[arg(short = 'z', long)]
+    pub archives: bool,
+
+    /// Read everything: don't skip .git/.hg/.svn or honor .vaqumignore
+    #[arg(long)]
+    pub all: bool,
+
+    /// Key file for password-encrypted archives
+    #[arg(long, value_name = "FILE")]
+    pub key_file: Option<PathBuf>,
+
+    /// Your identity, for archives encrypted for you with --to
+    #[arg(long, value_name = "IDENTITY")]
+    pub identity: Option<PathBuf>,
+}
+
 #[derive(Parser)]
-#[command(
-    after_help = "Exit codes (like grep): 0 = at least one match, 1 = no matches, 2 = trouble.\n\
-Each result line is tagged so it's unambiguous which kind of match it is:\n  \
-name     <path>                  — the file/directory name itself matched\n  \
-content  <path>:<line>: <text>   — that line's content matched, inside <path>"
-)]
+#[command(after_help = "Examples:\n  \
+vaqum search TODO                     # names and lines containing TODO, here and below\n  \
+vaqum search -w -C 2 parse src/       # whole word, 2 lines of context\n  \
+vaqum search -l api_key backup.vqm    # which files inside an archive mention api_key\n  \
+vaqum search -c -g '*.rs' unwrap      # how many times, per Rust file\n  \
+vaqum search -E 'v\\d+\\.\\d+' -o docs/   # print just the matching text\n  \
+cat app.log | vaqum search -v DEBUG -  # lines without DEBUG, from stdin\n\n\
+Output: 'name     <path>' when a name matched, 'content  <path>:<line>: <text>' for a\n\
+line (context lines use '-' instead of ':'). Files inside archives show as\n\
+<archive>::<path>. Skips .git and what .vaqumignore lists (--all reads everything).\n\n\
+Exit codes (like grep): 0 = at least one match, 1 = no matches, 2 = trouble.")]
 pub struct SearchArgs {
-    /// Text (or regex, with -E) to search for
-    pub pattern: String,
+    /// What to look for: plain text, or a regex with -E
+    #[arg(value_name = "PATTERN")]
+    pub pattern: Option<String>,
 
-    /// File or directory to search (default: current directory; searched
-    /// recursively when it's a directory)
-    pub path: Option<PathBuf>,
+    /// Files, folders or archives to search (default: the current folder;
+    /// `-` reads stdin)
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<PathBuf>,
 
-    /// Case-insensitive matching
+    /// Another pattern; a line matching any of them counts (repeatable).
+    /// With -e, every positional argument is a path
+    #[arg(short = 'e', long = "pattern", value_name = "PATTERN")]
+    pub patterns: Vec<String>,
+
+    /// Ignore upper/lower case
     #[arg(short, long)]
     pub ignore_case: bool,
 
-    /// Treat <pattern> as a regular expression instead of a literal
-    /// substring
+    /// Treat patterns as regular expressions ('\d+', '(get|set)_\w+')
     #[arg(short = 'E', long)]
     pub regex: bool,
+
+    /// Match whole words only ('cat' doesn't match 'concat')
+    #[arg(short, long)]
+    pub word: bool,
+
+    /// Match whole lines only
+    #[arg(short = 'x', long)]
+    pub line: bool,
+
+    /// Show lines that don't match
+    #[arg(short = 'v', long)]
+    pub invert: bool,
+
+    /// Print how many lines match, per file
+    #[arg(short, long, conflicts_with_all = ["files", "files_without_match", "only_matching"])]
+    pub count: bool,
+
+    /// Print only the names of files with a match
+    #[arg(short = 'l', long, conflicts_with_all = ["files_without_match", "only_matching"])]
+    pub files: bool,
+
+    /// Print only the names of files without a match
+    #[arg(short = 'L', long, conflicts_with = "only_matching")]
+    pub files_without_match: bool,
+
+    /// Print only the matching part of each line
+    #[arg(short, long)]
+    pub only_matching: bool,
+
+    /// Lines of context to show after each match
+    #[arg(short = 'A', long, value_name = "N")]
+    pub after: Option<usize>,
+
+    /// Lines of context to show before each match
+    #[arg(short = 'B', long, value_name = "N")]
+    pub before: Option<usize>,
+
+    /// Lines of context before and after each match
+    #[arg(short = 'C', long, value_name = "N")]
+    pub context: Option<usize>,
+
+    /// Stop after N matching lines in each file
+    #[arg(short, long, value_name = "N")]
+    pub max_count: Option<usize>,
+
+    /// Print nothing; just exit 0 if anything matches
+    #[arg(short, long)]
+    pub quiet: bool,
+
+    /// One JSON object per result (JSON Lines), for scripts
+    #[arg(long, conflicts_with_all = ["count", "files", "files_without_match", "quiet"])]
+    pub json: bool,
 
     /// Only match file/directory names, not file content
     #[arg(long, conflicts_with = "content_only")]
@@ -510,8 +608,177 @@ pub struct SearchArgs {
     #[arg(long, conflicts_with = "names_only")]
     pub content_only: bool,
 
+    /// Highlight matches
+    #[arg(long, value_enum, default_value_t, value_name = "WHEN")]
+    pub color: crate::text::ColorChoice,
+
     /// Number of threads to use for scanning file content (default: all
     /// cores)
     #[arg(short, long)]
     pub threads: Option<usize>,
+
+    #[command(flatten)]
+    pub input: InputArgs,
+}
+
+#[derive(Parser)]
+#[command(
+    override_usage = "vaqum replace [OPTIONS] <FIND> <WITH> [PATH]...\n       \
+vaqum replace [OPTIONS] --delete <TEXT> [PATH]...\n       \
+vaqum replace [OPTIONS] --script <SCRIPT> [PATH]...",
+    after_help = "Examples:\n  \
+vaqum replace colour color docs/            # preview every change as a diff\n  \
+vaqum replace colour color docs/ --write    # then apply it\n  \
+vaqum replace -w -i http https src/         # whole word, any case\n  \
+vaqum replace -E '(\\w+)@old\\.com' '$1@new.com' users.csv\n  \
+vaqum replace --delete DEBUG app.conf       # remove lines containing DEBUG\n  \
+vaqum replace --keep ERROR app.log --stdout # keep only lines with ERROR\n  \
+vaqum replace --add-after '[server]' 'port = 80' app.ini\n  \
+vaqum replace --lines 1-5 --delete '' notes.md\n  \
+echo 'a-b' | vaqum replace - _              # from stdin to stdout\n  \
+vaqum replace --script 's/a/b/g; /^#/d' f   # sed-style script (see below)\n\n\
+Nothing is written without --write: you see a diff first. Writes are atomic,\n\
+keep file permissions, and --backup keeps the original (<file>.bak).\n\
+Files inside archives can be previewed but not written. Binary files are skipped.\n\n\
+--script takes sed-style commands separated by ';': s/old/new/[g][i][N],\n\
+d (delete), p (print), q (quit), y/abc/xyz/, i/a/c TEXT (insert, append, change),\n\
+with addresses: 5, $, /regex/, 5,10, /start/,/end/, 5,+2, and ! to negate.\n\n\
+Exit codes: 0 = something changed (or would), 1 = nothing to change, 2 = trouble."
+)]
+pub struct ReplaceArgs {
+    /// FIND and WITH (unless --delete, --keep, --add-*, or --script is
+    /// used), then the files, folders or archives to change (default:
+    /// stdin to stdout; `-` = stdin)
+    #[arg(value_name = "ARGS")]
+    pub args: Vec<String>,
+
+    /// Treat FIND (and --delete/--keep/--where text) as a regular
+    /// expression; WITH can use $1, ${name}
+    #[arg(short = 'E', long)]
+    pub regex: bool,
+
+    /// Ignore upper/lower case when matching
+    #[arg(short, long)]
+    pub ignore_case: bool,
+
+    /// Match whole words only
+    #[arg(short, long)]
+    pub word: bool,
+
+    /// Replace only the first match on each line (default: every match)
+    #[arg(long)]
+    pub first: bool,
+
+    /// Only change these lines: 7, 10-20, or 30- (to the end)
+    #[arg(long, value_name = "RANGE")]
+    pub lines: Option<String>,
+
+    /// Only change lines containing this text
+    #[arg(long = "where", value_name = "TEXT")]
+    pub where_: Option<String>,
+
+    /// Delete lines containing TEXT (with --lines and no TEXT: delete
+    /// those lines)
+    #[arg(long, value_name = "TEXT", num_args = 0..=1, default_missing_value = "")]
+    pub delete: Option<String>,
+
+    /// Keep only lines containing TEXT; delete the rest
+    #[arg(long, value_name = "TEXT", conflicts_with = "delete")]
+    pub keep: Option<String>,
+
+    /// Add LINE before every line containing MATCH
+    #[arg(long, num_args = 2, value_names = ["MATCH", "LINE"])]
+    pub add_before: Option<Vec<String>>,
+
+    /// Add LINE after every line containing MATCH
+    #[arg(long, num_args = 2, value_names = ["MATCH", "LINE"])]
+    pub add_after: Option<Vec<String>>,
+
+    /// A sed-style script (repeatable; see below)
+    #[arg(short = 's', long, value_name = "SCRIPT")]
+    pub script: Vec<String>,
+
+    /// With --script: print only lines the script prints (like sed -n)
+    #[arg(short = 'n', long, requires = "script")]
+    pub silent: bool,
+
+    /// Apply the changes (default: show a diff of what would change)
+    #[arg(long)]
+    pub write: bool,
+
+    /// With --write: keep each original as <file><SUFFIX>
+    #[arg(long, value_name = "SUFFIX", num_args = 0..=1, default_missing_value = ".bak", requires = "write")]
+    pub backup: Option<String>,
+
+    /// Print the changed text instead of a diff (classic sed output)
+    #[arg(long, conflicts_with = "write")]
+    pub stdout: bool,
+
+    /// Color the diff
+    #[arg(long, value_enum, default_value_t, value_name = "WHEN")]
+    pub color: crate::text::ColorChoice,
+
+    #[command(flatten)]
+    pub input: InputArgs,
+}
+
+#[derive(Parser)]
+#[command(after_help = "Examples:\n  \
+vaqum fields 1,3 access.log                     # columns 1 and 3 (split on spaces)\n  \
+vaqum fields 2- -F: /etc/passwd                 # column 2 to the end, split on ':'\n  \
+vaqum fields name,amount sales.csv              # columns by name (CSV and header detected)\n  \
+vaqum fields name,amount sales.csv --where 'amount > 100' --to table\n  \
+vaqum fields 'sum(amount), count() by region' sales.csv\n  \
+vaqum fields 'avg($3), max($3) by $1' data.txt\n  \
+vaqum fields '$3 > 100 { print $1, $3 * 1.2 }' data.txt   # awk-style rules\n  \
+vaqum fields '/error/ { printf \"%-10s %s\\n\", $1, $NF }' app.log\n\n\
+Columns: 1,3 · 2-4 · 2- · name,amount. Naming a column turns on the header row.\n\
+Summaries: count() sum() avg() min() max() first() last() distinct(), then\n\
+'by <columns>' and 'where <condition>'.\n\
+Rules: [condition] [{ print …; printf …; next }], conditions like amount > 100,\n\
+$1 == \"x\", /regex/, $2 ~ /^a/, &&, ||, !. Values: $1, $NF, NR, NF, FILENAME,\n\
+names, numbers, \"text\", + - * / % ^, and length tolower toupper substr index\n\
+int abs trim sprintf. Values compare as numbers when both look like numbers.")]
+pub struct FieldsArgs {
+    /// Columns to show (1,3 · 2- · name,amount), a summary
+    /// ('sum(amount) by region'), or awk-style rules
+    #[arg(value_name = "COLUMNS|PROGRAM")]
+    pub program: String,
+
+    /// Files, folders or archives to read (default: stdin)
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<PathBuf>,
+
+    /// Input separator: one character (':'), 'tab', or a regex ('[,;]').
+    /// Default: spaces, or ',' for .csv and tab for .tsv files
+    #[arg(short = 'F', long = "sep", value_name = "SEP")]
+    pub sep: Option<String>,
+
+    /// Parse CSV (quoted fields, commas and newlines inside quotes);
+    /// automatic for .csv files
+    #[arg(long)]
+    pub csv: bool,
+
+    /// The first line names the columns (automatic when you use names)
+    #[arg(long, conflicts_with = "no_header")]
+    pub header: bool,
+
+    /// The first line is data, even for .csv files
+    #[arg(long)]
+    pub no_header: bool,
+
+    /// Only use lines where this is true: 'amount > 100', '$2 == "paid"'
+    #[arg(short, long = "where", value_name = "CONDITION")]
+    pub where_: Option<String>,
+
+    /// Output format (default: plain, or table for summaries)
+    #[arg(long, value_enum, value_name = "FORMAT")]
+    pub to: Option<crate::text::awk::OutFormat>,
+
+    /// Output separator for plain output (default: a space)
+    #[arg(short = 'O', long, value_name = "SEP", default_value = " ")]
+    pub ofs: String,
+
+    #[command(flatten)]
+    pub input: InputArgs,
 }

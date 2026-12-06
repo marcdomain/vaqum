@@ -21,4 +21,5 @@ pub mod risk;
 pub mod secret_store;
 pub mod secrets;
 pub mod sign;
+pub mod text;
 pub mod util;

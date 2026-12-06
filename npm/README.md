@@ -1,6 +1,6 @@
 # vaqum
 
-Losslessly compress files 5x faster and 12% smaller output than zip/gzip at defaults (optionally encrypted), decompress them, diff (displayed on editor or HTML report), search and find duplicates, and securely shred them — from the command line.
+Losslessly compress files 5x faster and 12% smaller output than zip/gzip at defaults (optionally encrypted), decompress them, diff (displayed on editor or HTML report), search, find and replace, and pick columns in files and inside archives, find duplicates, and securely shred them — from the command line.
 
 ## Install
 
@@ -34,7 +34,9 @@ vaqum decompress <archive.vqm|.zip|.tar.gz|-> [-o dir|-] [--only <path>]... [--v
 vaqum list <archive> [--json] [--key-file <f>]                    # alias: ls
 vaqum diff <a> <b> [--html report.html] [--open] [--editor]
 vaqum dedupe <dir> [--link] [-q]
-vaqum search <pattern> [path] [-i] [-E]
+vaqum search <pattern> [path]... [-i] [-E] [-w] [-v] [-c] [-l] [-C n]   # grep, also inside archives
+vaqum replace <find> <with> [path]... [--write]                         # sed, with a diff preview
+vaqum fields <columns|program> [path]... [--where cond]                 # awk: columns, CSV, totals
 vaqum shred <path> [-r] [-p passes] [-y] [-q]
 vaqum info <path>
 vaqum completions <bash|zsh|fish|powershell|elvish> [--install]

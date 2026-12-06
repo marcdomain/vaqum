@@ -43,3 +43,10 @@ path = "fuzz_targets/secrets_file.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "text_scripts"
+path = "fuzz_targets/text_scripts.rs"
+test = false
+doc = false
+bench = false

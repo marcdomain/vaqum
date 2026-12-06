@@ -5021,3 +5021,421 @@ fn secrets_set_refuses_an_empty_piped_value() {
         .success()
         .stdout(predicate::str::contains("EMPTY").not());
 }
+
+// ---------------------------------------------------------------------
+// search: grep features
+// ---------------------------------------------------------------------
+
+#[test]
+fn search_word_count_files_and_invert() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("tree");
+    build_search_tree(&root);
+    fs::write(root.join("words.txt"), "cat\nconcat\ncat cat\ndog\n").unwrap();
+    let root_s = root.to_str().unwrap();
+
+    vaqum()
+        .args(["search", "-w", "-c", "cat", root_s])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("words.txt:2"));
+    vaqum()
+        .args(["search", "-l", "TODO", root_s])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("main.rs"))
+        .stdout(predicate::str::contains("util.rs"))
+        .stdout(predicate::str::contains("content").not());
+    vaqum()
+        .args(["search", "-L", "TODO", "-g", "*.md", root_s])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("README.md"));
+    vaqum()
+        .args([
+            "search",
+            "-v",
+            "-x",
+            "cat",
+            root.join("words.txt").to_str().unwrap(),
+        ])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains(":2: concat"))
+        .stdout(predicate::str::contains(":4: dog"))
+        .stdout(predicate::str::contains(":1:").not());
+}
+
+#[test]
+fn search_context_only_matching_max_and_quiet() {
+    let dir = TempDir::new().unwrap();
+    let f = dir.path().join("log.txt");
+    fs::write(&f, "a\nb\nERR one\nc\nd\ne\nERR two\nf\n").unwrap();
+    let f = f.to_str().unwrap();
+
+    vaqum()
+        .args(["search", "-C", "1", "ERR", f])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("-2- b"))
+        .stdout(predicate::str::contains(":3: ERR one"))
+        .stdout(predicate::str::contains("-4- c"))
+        .stdout(predicate::str::contains("\n--\n"))
+        .stdout(predicate::str::contains("-1- a").not());
+    vaqum()
+        .args(["search", "-E", "-o", r"ERR \w+", "-m", "1", f])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("ERR one"))
+        .stdout(predicate::str::contains("ERR two").not());
+    vaqum()
+        .args(["search", "-q", "ERR", f])
+        .assert()
+        .code(0)
+        .stdout("");
+    vaqum()
+        .args(["search", "-q", "nothing-here", f])
+        .assert()
+        .code(1)
+        .stdout("");
+}
+
+#[test]
+fn search_multiple_patterns_stdin_and_json() {
+    vaqum()
+        .args(["search", "-e", "red", "-e", "blue", "-"])
+        .write_stdin("red\ngreen\nblue\n")
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("(stdin):1: red"))
+        .stdout(predicate::str::contains("(stdin):3: blue"))
+        .stdout(predicate::str::contains("green").not());
+    vaqum()
+        .args(["search", "--json", "-i", "RED", "-"])
+        .write_stdin("a red fox\n")
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains(r#""type":"match""#))
+        .stdout(predicate::str::contains(r#""start":2,"end":5"#));
+}
+
+#[test]
+fn search_reads_inside_archives_and_skips_vcs_folders() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("proj");
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join("notes.txt"), "secret_token here\n").unwrap();
+    fs::write(root.join(".git/config"), "secret_token in git\n").unwrap();
+    let archive = dir.path().join("proj.vqm");
+    vaqum()
+        .args([
+            "compress",
+            "-r",
+            "-q",
+            root.to_str().unwrap(),
+            "-o",
+            archive.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    vaqum()
+        .args(["search", "-l", "secret_token", archive.to_str().unwrap()])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("proj.vqm::proj/notes.txt"))
+        .stdout(predicate::str::contains(".git").not());
+    // Found while walking only with -z; .git skipped unless --all.
+    vaqum()
+        .args(["search", "-l", "secret_token", dir.path().to_str().unwrap()])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("proj.vqm").not())
+        .stdout(predicate::str::contains(".git").not());
+    vaqum()
+        .args([
+            "search",
+            "-z",
+            "-l",
+            "--all",
+            "secret_token",
+            dir.path().to_str().unwrap(),
+        ])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("proj.vqm::proj/notes.txt"))
+        .stdout(predicate::str::contains("config"));
+}
+
+// ---------------------------------------------------------------------
+// replace: sed features
+// ---------------------------------------------------------------------
+
+#[test]
+fn replace_previews_then_writes_atomically_with_backup() {
+    let dir = TempDir::new().unwrap();
+    let f = dir.path().join("doc.txt");
+    fs::write(&f, "colour and colour\nkeep\n").unwrap();
+    let f_s = f.to_str().unwrap();
+
+    vaqum()
+        .args(["replace", "colour", "color", f_s])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("-colour and colour"))
+        .stdout(predicate::str::contains("+color and color"))
+        .stdout(predicate::str::contains("--write"));
+    assert_eq!(fs::read_to_string(&f).unwrap(), "colour and colour\nkeep\n");
+
+    vaqum()
+        .args(["replace", "colour", "color", f_s, "--write", "--backup"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("Changed 1 file (1 line)"));
+    assert_eq!(fs::read_to_string(&f).unwrap(), "color and color\nkeep\n");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("doc.txt.bak")).unwrap(),
+        "colour and colour\nkeep\n"
+    );
+
+    vaqum()
+        .args(["replace", "colour", "color", f_s])
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("Nothing to change"));
+}
+
+#[cfg(unix)]
+#[test]
+fn replace_keeps_file_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new().unwrap();
+    let f = dir.path().join("run.sh");
+    fs::write(&f, "echo old\n").unwrap();
+    fs::set_permissions(&f, fs::Permissions::from_mode(0o750)).unwrap();
+    vaqum()
+        .args(["replace", "old", "new", f.to_str().unwrap(), "--write"])
+        .assert()
+        .code(0);
+    assert_eq!(fs::read_to_string(&f).unwrap(), "echo new\n");
+    assert_eq!(
+        fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+        0o750
+    );
+}
+
+#[test]
+fn replace_plain_flags_cover_common_sed_jobs() {
+    let cases: [(&[&str], &str, &str); 9] = [
+        (&["a.b", "X"], "a.b axb\n", "X axb\n"),
+        (
+            &["-E", r"(\w+)@old\.com", "$1@new.com"],
+            "ada@old.com\n",
+            "ada@new.com\n",
+        ),
+        (&["-w", "-i", "cat", "dog"], "Cat concat\n", "dog concat\n"),
+        (&["--first", "a", "b"], "a a\n", "b a\n"),
+        (&["--lines", "2", "x", "y"], "x\nx\n", "x\ny\n"),
+        (&["--where", "keep", "x", "y"], "x keep\nx\n", "y keep\nx\n"),
+        (&["--delete", "DEBUG"], "a\nDEBUG b\nc\n", "a\nc\n"),
+        (&["--keep", "ERR"], "ok\nERR 1\n", "ERR 1\n"),
+        (
+            &["--add-after", "[s]", "port = 80"],
+            "[s]\nhost\n",
+            "[s]\nport = 80\nhost\n",
+        ),
+    ];
+    for (args, input, want) in cases {
+        let mut full = vec!["replace"];
+        full.extend_from_slice(args);
+        vaqum()
+            .args(&full)
+            .write_stdin(input)
+            .assert()
+            .success()
+            .stdout(want.to_string());
+    }
+    vaqum()
+        .args(["replace", "--lines", "2-3", "--delete"])
+        .write_stdin("1\n2\n3\n4\n")
+        .assert()
+        .success()
+        .stdout("1\n4\n");
+    vaqum()
+        .args(["replace", "--add-before", "b", "new"])
+        .write_stdin("a\r\nb\r\n")
+        .assert()
+        .success()
+        .stdout("a\r\nnew\r\nb\r\n");
+}
+
+#[test]
+fn replace_sed_scripts() {
+    vaqum()
+        .args(["replace", "--script", "s/o/0/g; /^#/d; $a end"])
+        .write_stdin("one\n#c\ntwo\n")
+        .assert()
+        .success()
+        .stdout("0ne\ntw0\nend\n");
+    vaqum()
+        .args(["replace", "-n", "--script", "2,3p"])
+        .write_stdin("l1\nl2\nl3\nl4\n")
+        .assert()
+        .success()
+        .stdout("l2\nl3\n");
+    vaqum()
+        .args(["replace", "--script", "s/a/b"])
+        .write_stdin("a\n")
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("missing closing '/'"));
+}
+
+#[test]
+fn replace_skips_binary_and_refuses_writing_into_archives() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("tree");
+    build_search_tree(&root);
+    let blob = fs::read(root.join("src/blob.bin")).unwrap();
+    vaqum()
+        .args(["replace", "TODO", "DONE", root.to_str().unwrap(), "--write"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("Changed 2 files"));
+    assert_eq!(fs::read(root.join("src/blob.bin")).unwrap(), blob);
+    assert!(
+        fs::read_to_string(root.join("src/main.rs"))
+            .unwrap()
+            .contains("DONE: handle errors")
+    );
+
+    let archive = dir.path().join("t.vqm");
+    vaqum()
+        .args([
+            "compress",
+            "-r",
+            "-q",
+            root.to_str().unwrap(),
+            "-o",
+            archive.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    vaqum()
+        .args(["replace", "DONE", "X", archive.to_str().unwrap()])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("+// X: implement this"));
+    vaqum()
+        .args(["replace", "DONE", "X", archive.to_str().unwrap(), "--write"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("can't write inside the archive"));
+}
+
+// ---------------------------------------------------------------------
+// fields: awk features
+// ---------------------------------------------------------------------
+
+fn write_sales(dir: &std::path::Path) -> std::path::PathBuf {
+    let f = dir.join("sales.csv");
+    fs::write(
+        &f,
+        "name,region,amount\nAda,east,120\nBo,west,80\n\"Cruz, J\",east,40.5\n",
+    )
+    .unwrap();
+    f
+}
+
+#[test]
+fn fields_picks_columns_from_text_and_csv() {
+    vaqum()
+        .args(["fields", "1,3"])
+        .write_stdin("GET /a 200\nPOST /b 500\n")
+        .assert()
+        .success()
+        .stdout("GET 200\nPOST 500\n");
+    vaqum()
+        .args(["fields", "2-", "-F", ":"])
+        .write_stdin("root:x:0\n")
+        .assert()
+        .success()
+        .stdout("x 0\n");
+    let dir = TempDir::new().unwrap();
+    let sales = write_sales(dir.path());
+    vaqum()
+        .args(["fields", "name,amount", sales.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout("name,amount\nAda,120\nBo,80\n\"Cruz, J\",40.5\n");
+    vaqum()
+        .args([
+            "fields",
+            "name",
+            sales.to_str().unwrap(),
+            "--where",
+            "amount > 100",
+            "--to",
+            "json",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(r#""name": "Ada""#))
+        .stdout(predicate::str::contains("Bo").not());
+}
+
+#[test]
+fn fields_summaries_group_and_filter() {
+    let dir = TempDir::new().unwrap();
+    let sales = write_sales(dir.path());
+    vaqum()
+        .args([
+            "fields",
+            "sum(amount), count() by region",
+            sales.to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("region  sum(amount)  count()"))
+        .stdout(predicate::str::contains("east          160.5        2"))
+        .stdout(predicate::str::contains("west             80        1"));
+    vaqum()
+        .args(["fields", "sum($2) by $1", "--to", "csv"])
+        .write_stdin("a 1\nb 2\na 3\n")
+        .assert()
+        .success()
+        .stdout("a,4\nb,2\n");
+}
+
+#[test]
+fn fields_awk_rules_printf_and_errors() {
+    vaqum()
+        .args(["fields", r#"$2 > 1 { printf "%s=%05.1f\n", $1, $2 * 2 }"#])
+        .write_stdin("a 1\nb 2.5\n")
+        .assert()
+        .success()
+        .stdout("b=005.0\n");
+    vaqum()
+        .args([
+            "fields",
+            "/x/ { print NR, NF, $NF } /y/ { print \"y\"; next }",
+        ])
+        .write_stdin("x 1 2\ny\n")
+        .assert()
+        .success()
+        .stdout("1 3 2\ny\n");
+    vaqum()
+        .args(["fields", "BEGIN { print 1 }"])
+        .write_stdin("x\n")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "BEGIN/END blocks aren't supported",
+        ));
+    vaqum()
+        .args(["fields", "price"])
+        .write_stdin("a b\n1 2\n")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("no column named 'price'"));
+}

@@ -2,6 +2,26 @@
 
 Each version ships vaqum's binaries on GitHub Releases (macOS, Linux, Windows and Android, signed with build provenance) and on npm (`@marcdomain/vaqum`).
 
+## 1.4.0 (2026-12-06)
+
+- **`vaqum replace`** finds and replaces text in files and folders, and shows a diff before anything changes:
+  ```sh
+  vaqum replace colour color docs/            # preview
+  vaqum replace colour color docs/ --write    # apply (atomic, keeps permissions; --backup keeps originals)
+  ```
+  Also `-E` with `$1` groups, `-w`, `--first`, `--lines 10-20`, `--where`, `--delete`, `--keep`, `--add-before`, `--add-after`, and full sed-style scripts with `--script`.
+- **`vaqum fields`** picks columns and totals up text and CSV, without awk's syntax:
+  ```sh
+  vaqum fields 1,3 access.log
+  vaqum fields name,amount sales.csv --where 'amount > 100'
+  vaqum fields 'sum(amount), count() by region' sales.csv
+  ```
+  CSV files are detected, with the first line naming the columns. Awk-style rules with `printf` work too, and `--to` gives CSV, TSV, JSON or a table.
+- **`vaqum search`** does what grep does: `-w`, `-x`, `-v`, `-c`, `-l`, `-L`, `-o`, `-A`/`-B`/`-C` context, `-m`, several `-e` patterns, `--include`/`--exclude` globs, `--json`, `-q` and highlighted matches.
+- All three read files inside `.vqm`, zip and tar.gz archives without extracting them, read stdin with `-`, and skip `.git` and what `.vaqumignore` lists (`--all` reads everything).
+- Change: `search` no longer looks inside `.git`, `.hg` and `.svn` folders unless you add `--all`.
+- Dependency updates: zip, zxcvbn and sha2, and pin-project-lite (replacing a yanked version).
+
 ## 1.3.3 (2026-11-30)
 
 - **Security:** curve25519-dalek 5.1.0, fixing a scalar multiplication bug in its AVX-512 backend ([RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620)). It affects archives encrypted for people (`compress --to`) and app secrets on CPUs with AVX-512. Upgrading is recommended.

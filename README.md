@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/marcdomain/vaqum/actions/workflows/ci.yml/badge.svg)](https://github.com/marcdomain/vaqum/actions/workflows/ci.yml)
 
-Losslessly compress files 5x faster and 12% smaller output than zip/gzip at defaults (optionally encrypted), decompress them, diff (displayed on editor or HTML report), search and find duplicates, and securely shred them — from the command line.
+Losslessly compress files 5x faster and 12% smaller output than zip/gzip at defaults (optionally encrypted), decompress them, diff (displayed on editor or HTML report), search, find and replace, and pick columns in files and inside archives, find duplicates, and securely shred them — from the command line.
 
 ![vaqum demo](demo.gif)
 
@@ -21,6 +21,9 @@ Losslessly compress files 5x faster and 12% smaller output than zip/gzip at defa
 | Listing | `list` / `ls` | See what's inside an archive (`.vqm`, zip, tar.gz) without extracting it; `--json` for scripts |
 | Pipes | `-` for stdin/stdout | `cat data.csv \| vaqum compress - > data.vqm`, `vaqum decompress backup.vqm -o - \| tar x` |
 | Bomb protection | `decompress` | Refuses implausible expansion ratios (>1000:1 by default) or archives exceeding free disk space; tune with `--max-ratio`, bypass with `--force` |
+| Search (grep) | `search` | Names and lines in files, folders and **inside archives** (no extracting): whole words, invert, counts, file lists, only-matching, context lines, multiple patterns, globs, JSON, highlighting |
+| Find and replace (sed) | `replace` | `replace old new docs/`: preview as a diff, `--write` to apply (atomic, keeps permissions, `--backup`); delete, keep, or add lines; regex groups; line ranges; full sed-style scripts with `--script` |
+| Columns and totals (awk) | `fields` | `fields 1,3 file`, `fields name,amount sales.csv` (CSV and header detected), `--where 'amount > 100'`, summaries like `'sum(amount) by region'`, awk-style rules with `printf`; plain, CSV, TSV, JSON or table output |
 | Diff | `diff` | Files, dirs, or `.vqm` archives in any mix; terminal unified diff, offline side-by-side HTML report (`--html` / `--open`), or editor split view (`-e`) |
 | Duplicate finder | `dedupe` | Finds duplicate files, optionally replaces them with hardlinks (`--link`), multithreaded |
 | Secure delete | `shred` | Multi-pass overwrite (`-p`), recursive, `--dry-run`; best-effort on SSDs and copy-on-write filesystems (see `shred --help`) |
@@ -54,6 +57,9 @@ vaqum sign <archive> [-i identity]                                  # writes <ar
 vaqum verify <archive> --from <pubkey>
 vaqum secrets <init|set|get|list|rm|import|export|members|add-member|remove-member> [-f file]
 vaqum run [-f file] -- <command>                                    # run with secrets as env vars
+vaqum search <pattern> [path]... [-i] [-E] [-w] [-v] [-c] [-l] [-o] [-C n] [-g glob] [--json]   # grep
+vaqum replace <find> <with> [path]... [--write] [-E] [-w] [--lines 5-9]   # sed; also --delete, --keep, --add-after, --script
+vaqum fields <columns|program> [path]... [-F sep] [--where cond] [--to table|csv|json]   # awk
 vaqum diff <a> <b> [--html report.html] [--open] [-e|--editor] [-v]   # files, dirs, or .vqm archives, any mix
 vaqum dedupe <dir> [--link] [--dry-run] [-t threads] [-v] [-q]        # find (and optionally hardlink) duplicate files
 vaqum shred <path> [-r] [-p passes] [-y] [--dry-run] [-q]
@@ -81,6 +87,40 @@ Archives use the `.vqm` extension. Archives from older versions named `.vaqum` s
 `decompress --only <path>` extracts just that file or folder (repeatable; a folder extracts everything inside it), using the paths `list` shows. Wildcards work like `.gitignore`: `--only '*.rs'` matches by name at any depth, `--only 'docs/**/*.md'` matches the path (`*` stays within one folder, `**` spans any number), and `--only '*.{jpg,png}'` matches either. It fails if nothing matches. `--verify` still checks the whole archive's checksum.
 
 `list` and `decompress` flag risky contents: programs disguised as documents (`invoice.pdf` that's really a Windows program, `photo.jpg.exe`), names that use invisible characters to fake their extension, files that run code when opened (`.vbs`, `.scr`, ...), setuid bits, links pointing outside the archive, and archives nested inside. This isn't a virus scanner, it catches the tricks used to get someone to open a file they shouldn't. Extracted files also keep the archive's "downloaded from the internet" mark (macOS quarantine, Windows Mark of the Web), so Gatekeeper and SmartScreen still check any program inside before it runs.
+
+### Search, replace and pick columns (grep, sed and awk)
+
+Three commands cover what people use grep, sed and awk for, with plain arguments instead of their mini-languages. They read files, folders (skipping `.git` and whatever `.vaqumignore` lists), stdin (`-`), and the files **inside archives**: `.vqm` (including encrypted ones), zip and tar.gz, read in place and never extracted to disk. A file inside an archive shows as `backup.vqm::backup/src/main.rs`; add `-z` to also look inside archives found while walking a folder.
+
+```sh
+# search: grep
+vaqum search TODO                          # names and lines containing TODO, here and below
+vaqum search -w -C 2 parse src/            # whole word, 2 lines of context around each match
+vaqum search -l api_key backup.vqm         # which files inside the archive mention api_key
+vaqum search -c -g '*.rs' unwrap           # how many matching lines, per Rust file
+vaqum search -E -o 'v\d+\.\d+' CHANGELOG.md  # print just the matching text
+vaqum search -v DEBUG app.log              # lines without DEBUG
+
+# replace: sed. Shows a diff first; nothing changes until --write
+vaqum replace colour color docs/           # preview
+vaqum replace colour color docs/ --write --backup
+vaqum replace -E '(\w+)@old\.com' '$1@new.com' users.csv
+vaqum replace --delete DEBUG app.conf      # delete lines containing DEBUG
+vaqum replace --add-after '[server]' 'port = 8080' app.ini
+vaqum replace --lines 1-5 --delete '' notes.md
+vaqum replace --script 's/a/b/g; /^#/d' f  # full sed-style scripts work too
+
+# fields: awk
+vaqum fields 1,3 access.log                # columns 1 and 3
+vaqum fields 2- -F: /etc/passwd            # column 2 to the end, split on ':'
+vaqum fields name,amount sales.csv --where 'amount > 100'
+vaqum fields 'sum(amount), avg(amount), count() by region' sales.csv
+vaqum fields '$3 >= 500 { printf "%-8s %s\n", $1, $2 }' access.log
+```
+
+- **search** matches names and lines and highlights matches. Flags: `-i` ignore case, `-E` regex, `-w` whole words, `-x` whole lines, `-v` invert, `-c` counts, `-l`/`-L` files with/without a match, `-o` only the match, `-A`/`-B`/`-C` context, `-m` max per file, `-e` several patterns, `-g`/`--exclude` globs, `--json`, `-q`. Exit codes match grep: 0 found, 1 not found, 2 trouble.
+- **replace** previews every change as a colored diff. `--write` applies it: atomically, keeping permissions and following symlinks to the real file, with optional `--backup`. Matches are literal unless `-E` (then `$1` / `${name}` in the replacement). `--first` changes only the first match per line, and `--lines` / `--where` limit which lines change. `--delete`, `--keep`, `--add-before` and `--add-after` work on whole lines. Binary files are skipped; files inside archives can be previewed but not written. `--script` runs sed-style scripts (`s///` with `g`/`i`/`N` flags, `d`, `p`, `q`, `y`, `i`/`a`/`c`, line and `/regex/` addresses, ranges, `!`), and `--stdout` prints the result like sed.
+- **fields** splits lines on spaces (or `-F`, which takes a character, `tab`, or a regex). `.csv` files are read as CSV (quoted fields, with the first line as column names) and written back as CSV, and `.tsv` as tabs. Pick columns with `1,3`, `2-4`, `2-` or names. Filter with `--where`. Summarize with `count() sum() avg() min() max() first() last() distinct()`, then `by` and `where`. Or write awk-style rules: `[condition] { print …; printf …; next }` with `$1`, `$NF`, `NR`, `NF`, `FILENAME`, names, arithmetic, comparisons, `~` regex matches and `length tolower toupper substr index int abs trim sprintf`. Values compare as numbers when both look numeric, like awk. `--to` picks plain, CSV, TSV, JSON or an aligned table.
 
 ### Large files (GB to TB)
 
@@ -169,7 +209,7 @@ cargo build
 cargo test                                    # spawns the real binary (tests/cli.rs)
 cargo clippy --all-targets -- -D warnings
 cargo audit                                   # known-vulnerable dependencies (cargo install cargo-audit)
-cd fuzz && cargo +nightly fuzz run archive    # fuzz the archive reader (also: tar_extract, names)
+cd fuzz && cargo +nightly fuzz run archive    # fuzz the archive reader (also: tar_extract, names, secrets_file, text_scripts)
 ./scripts/container-test.sh                   # Linux containers: tests, static builds on many distros, npm install
 cargo fmt --all -- --check
 ```

@@ -1,0 +1,6 @@
+1i top; y/abc/xyz/; $a end
+$2 ~ /^[0-9]+$/ { printf "%-5s|%05.2f|%x\n", $1, $2 / 3, NR }
+name,amount
+"Cruz, J",40
+x,"multi
+line"

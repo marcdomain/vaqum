@@ -77,6 +77,23 @@ printf 'DATABASE_URL=postgres://app:hunter2@db.internal/prod\n' > app/.env
 printf 'AWS_ACCESS_KEY_ID = "%s"\n' "AKIA$(printf 'X%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)" > app/config/settings.py
 printf 'fn main() {\n    // TODO: wire up config\n}\n' > app/main.rs
 printf '// TODO: add tests\npub fn helper() {}\n' > app/util.rs
+"$BIN_DIR/vaqum" compress app -r -o app.vqm -q --no-secret-check >/dev/null
+
+# replace: a small site with British spellings
+mkdir -p site/blog
+printf '<h1>Pick a colour</h1>\n<p>Every colour has a story.</p>\n' > site/index.html
+printf '# Colour themes\n\nOur favourite colour is navy.\n' > site/blog/themes.md
+
+# fields: sales data
+cat > sales.csv <<'CSV'
+name,region,amount,status
+Ada Lovelace,east,1250,paid
+Bo Diaz,west,380,paid
+"Cruz, Jo",east,2100,due
+Dee Park,north,940,paid
+Eli Moss,west,1720,paid
+Fay Chen,north,610,due
+CSV
 
 # encrypt for a person: Bob's key, and something to send him
 {
