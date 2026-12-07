@@ -2,6 +2,10 @@
 
 Each version ships vaqum's binaries on GitHub Releases (macOS, Linux, Windows and Android, signed with build provenance) and on npm (`@marcdomain/vaqum`).
 
+## 1.4.1 (2026-12-08)
+
+- **Security:** serde_json 1.0.157, fixing a stack overflow when parsing deeply nested JSON from untrusted input ([RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650)). vaqum parses JSON stored inside archives (the dedup manifest), so a crafted archive could crash it. Also fixes [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649), in a part of serde_json vaqum doesn't use. Upgrading is recommended.
+
 ## 1.4.0 (2026-12-06)
 
 - **`vaqum replace`** finds and replaces text in files and folders, and shows a diff before anything changes:
