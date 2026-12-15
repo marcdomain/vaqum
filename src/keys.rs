@@ -139,7 +139,7 @@ pub struct Identity {
 impl Identity {
     pub fn generate() -> Result<Self> {
         let x25519 = StaticSecret::from(random32());
-        let pair = minisign::KeyPair::generate_unencrypted_keypair()
+        let pair = minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
             .map_err(|e| anyhow::anyhow!("failed to generate a signing key: {e}"))?;
         let public = PublicKey {
             x25519: XPublic::from(&x25519).to_bytes(),
